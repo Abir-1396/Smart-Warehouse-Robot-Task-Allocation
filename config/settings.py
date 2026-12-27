@@ -1,0 +1,23 @@
+"""Shared project settings. Grid coordinates are always (row, column)."""
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Scenario:
+    name: str
+    rows: int
+    cols: int
+    robots: int
+    tasks: int
+
+
+SCENARIOS = {
+    "small": Scenario("Small", 10, 10, 2, 5),
+    "medium": Scenario("Medium", 20, 20, 4, 20),
+    "large": Scenario("Large", 30, 30, 6, 50),
+}
+
+DEFAULT_SEED = 42
+WINDOW_SIZE = (900, 650)
+WINDOW_TITLE = "Smart Warehouse Robot & Task Allocation"
+FPS = 30
