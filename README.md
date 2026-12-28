@@ -13,4 +13,4 @@ Grid-based warehouse simulation (A*, Greedy, Hill Climbing, Simulated Annealing)
     python -m pytest -q
 
 ## Status
-Phase 2 of 12 (warehouse environment) done.
+Phase 3 of 12 (A* pathfinding) done.
