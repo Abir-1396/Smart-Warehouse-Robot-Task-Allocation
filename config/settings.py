@@ -21,3 +21,6 @@ DEFAULT_SEED = 42
 WINDOW_SIZE = (900, 650)
 WINDOW_TITLE = "Smart Warehouse Robot & Task Allocation"
 FPS = 30
+
+# Items one robot can carry before it must return to the drop-off.
+ROBOT_CAPACITY = 3
