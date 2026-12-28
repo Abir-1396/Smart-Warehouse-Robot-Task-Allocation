@@ -13,4 +13,6 @@ Grid-based warehouse simulation (A*, Greedy, Hill Climbing, Simulated Annealing)
     python -m pytest -q
 
 ## Status
-Phase 3 of 12 (A* pathfinding) done.
+Phase 4 of 12 (Greedy allocation) done.
+
+Rules: capacity 3 items per robot; objective = total distance + makespan.
