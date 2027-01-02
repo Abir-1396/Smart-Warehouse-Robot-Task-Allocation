@@ -18,7 +18,7 @@ SCENARIOS = {
 }
 
 DEFAULT_SEED = 42
-WINDOW_SIZE = (900, 650)
+WINDOW_SIZE = (980, 640)   # 600 px grid + 320 px side panel
 WINDOW_TITLE = "Smart Warehouse Robot & Task Allocation"
 FPS = 30
 
