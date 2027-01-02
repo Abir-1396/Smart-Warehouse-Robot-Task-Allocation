@@ -8,15 +8,19 @@ it); right click erases. Shelves and erasing can be dragged.
 
 After a run the robots can be played back step by step. Their positions come
 from core/simulator.py through visualization/animation.py.
+
+The results view has a table and three charts drawn by visualization/charts.py
+from the same measured results.
 """
 from dataclasses import dataclass
 from typing import Callable
 
 import pygame
 
-from config.settings import DEFAULT_SEED, SCENARIOS, WINDOW_SIZE
+from config.settings import DEFAULT_SEED, RESULTS_DIR, SCENARIOS, WINDOW_SIZE
 from core.allocator import ALGORITHMS
-from core.evaluator import evaluate
+from core.evaluator import compare, evaluate
+from visualization import charts
 from visualization.animation import DEFAULT_SPEED, Animation, next_speed
 from warehouse.entities import Robot, Task
 from warehouse.generator import generate
@@ -24,6 +28,10 @@ from warehouse.grid import Warehouse
 
 MARGIN = 20
 TOOLS = ("Shelf", "Robot", "Task", "Drop-off", "Erase")
+TABS = ("Table", "Comparison", "Convergence", "Sizes")
+NO_CHART = {"Comparison": "Click Compare to chart the algorithms side by side.",
+            "Convergence": "Run Hill Climbing or Simulated Annealing to see how the cost falls.",
+            "Sizes": "Measuring all three warehouse sizes..."}
 
 BACKGROUND = (30, 34, 42)
 CELL = (44, 49, 60)
@@ -83,6 +91,9 @@ class App:
         self.pending = None         # algorithm names to run on the next update()
         self.speed = DEFAULT_SPEED  # playback speed, kept between runs
         self.animation = None       # playback of the selected algorithm's simulation
+        self.tab = "Table"          # which part of the results view is open
+        self._charts = {}           # tab -> chart image of the current results
+        self._sizes = {}            # seed -> {size label: evaluations}, for the Sizes chart
         self._drag = None           # "add-shelf", "remove-shelf" or "erase" while a button is held
         self._build_buttons()
         self.generate()
@@ -113,6 +124,7 @@ class App:
     def _changed(self):
         """Old results describe another layout or seed, so drop them."""
         self.results, self.show_results, self.pending, self.animation = {}, False, None, None
+        self.tab, self._charts = "Table", {}
 
     def set_scenario(self, scenario: str):
         self.scenario = scenario
@@ -183,9 +195,15 @@ class App:
         """Run anything queued, then move the playback clock on by `seconds`."""
         if self.animation:
             self.animation.update(seconds)
+        if self.show_results and self.tab == "Sizes" and self.seed not in self._sizes:
+            self._sizes[self.seed] = {   # the generated layout of every size, same seed
+                f"{spec.name}\n{spec.rows}x{spec.cols}": compare(generate(key, self.seed), seed=self.seed)
+                for key, spec in SCENARIOS.items()}
+            self._charts.pop("Sizes", None)
         if not self.pending:
             return
         names, self.pending = self.pending, None
+        self._charts = {}
         warehouse = self.to_warehouse()
         for name in names:
             self.results[name] = evaluate(name, warehouse, self.seed)
@@ -228,6 +246,40 @@ class App:
             self.show_results = not self.show_results
         else:
             self.say("Nothing to show yet. Click Run or Compare.", alert=True)
+
+    def _figure(self, tab: str, theme: str):
+        """The chart for a results tab, from the measured results; None if there is no data yet."""
+        evaluations = list(self.results.values())
+        about = (f"{self.rows} x {self.cols} grid, {len(self.robots)} robots, "
+                 f"{len(self.tasks)} tasks, seed {self.seed}")
+        if tab == "Comparison" and len(evaluations) > 1:
+            return charts.comparison_chart(evaluations, about, theme)
+        if tab == "Convergence":
+            return charts.convergence_chart(evaluations, about, theme)
+        if tab == "Sizes" and self.seed in self._sizes:
+            return charts.scaling_chart(self._sizes[self.seed], f"Generated layouts, seed {self.seed}", theme)
+        return None
+
+    def _chart(self, tab: str):
+        """The tab's chart as an image, drawn once per set of results."""
+        if tab not in self._charts:
+            figure = self._figure(tab, "dark")
+            self._charts[tab] = figure and pygame.image.frombytes(*charts.to_rgba(figure), "RGBA")
+        return self._charts[tab]
+
+    def save_charts(self):
+        """Write every chart that has data to results/ as a PNG on a white page."""
+        saved = []
+        for tab in TABS[1:]:
+            figure = self._figure(tab, "light")
+            if figure:
+                RESULTS_DIR.mkdir(exist_ok=True)
+                charts.save_png(figure, RESULTS_DIR / f"{tab.lower()}.png")
+                saved.append(f"{tab.lower()}.png")
+        if saved:
+            self.say(f"Saved {', '.join(saved)} in {RESULTS_DIR.name}/.")
+        else:
+            self.say("No chart has data yet. Click Compare first.", alert=True)
 
     # ---- input ------------------------------------------------------------
 
@@ -276,8 +328,17 @@ class App:
         self.playback_top = y
         self.summary_top = y + 30
 
+        labels = (*TABS, "Save PNG")   # shown only inside the results view
+        left, top = self.grid.x + 24, self.grid.y + 86
+        each = (self.grid.width - 48 - gap * (len(labels) - 1)) // len(labels)
+        self.tabs = [Button(label, pygame.Rect(left + i * (each + gap), top, each, 28),
+                            lambda t=label: setattr(self, "tab", t), lambda t=label: self.tab == t)
+                     for i, label in enumerate(TABS)]
+        self.tabs.append(Button("Save PNG", pygame.Rect(left + len(TABS) * (each + gap), top, each, 28),
+                                self.save_charts))
+
     def button(self, label: str) -> Button:
-        return next(b for b in self.buttons if b.label == label)
+        return next(b for b in self.buttons + self.tabs if b.label == label)
 
     @property
     def cell_size(self) -> int:
@@ -297,7 +358,8 @@ class App:
 
     def handle_event(self, event):
         if event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3):
-            hit = next((b for b in self.buttons if b.rect.collidepoint(event.pos)), None)
+            active = self.buttons + (self.tabs if self.show_results else [])
+            hit = next((b for b in active if b.rect.collidepoint(event.pos)), None)
             if hit and event.button == 1:
                 hit.action()
             elif not hit and not self.show_results and (cell := self.cell_at(event.pos)):
@@ -381,16 +443,29 @@ class App:
             pygame.draw.circle(screen, ROBOT_COLOURS[(robot_id - 1) % len(ROBOT_COLOURS)], centre, size // 2 - 3)
             self._text(screen, robot_id, centre, font, DARK, "center")
 
+    def _draw_button(self, screen, b: Button):
+        hover = b.rect.collidepoint(pygame.mouse.get_pos())
+        colour = BUTTON_ON if b.selected() else BUTTON_HOVER if hover else BUTTON
+        pygame.draw.rect(screen, colour, b.rect, border_radius=5)
+        self._text(screen, b.label, b.rect.center, self.small, anchor="center")
+
     def _draw_results(self, screen):
-        shade = pygame.Surface(self.grid.size, pygame.SRCALPHA)
-        shade.fill((*DARK, 242))
-        screen.blit(shade, self.grid.topleft)
+        pygame.draw.rect(screen, DARK, self.grid)
         x, y, right = self.grid.x + 24, self.grid.y + 24, self.grid.right - 24
         self._text(screen, "Results", (x, y), self.big)
         self._text(screen, f"{self.rows} x {self.cols} grid, {len(self.robots)} robots, "
                            f"{len(self.tasks)} tasks, seed {self.seed}", (x, y + 34), self.small, MUTED)
+        for b in self.tabs:
+            self._draw_button(screen, b)
+        y = self.tabs[0].rect.bottom + 22
+        if self.tab != "Table":
+            image = self._chart(self.tab)
+            if image:
+                screen.blit(image, (self.grid.centerx - image.get_width() // 2, y - 8))
+            else:
+                self._text(screen, NO_CHART[self.tab], (x, y), self.small, MUTED)
+            return
         columns = [("Distance", 335), ("Makespan", 245), ("Cost", 180), ("Planning ms", 75), ("Tasks", 0)]
-        y += 72
         self._text(screen, "Algorithm", (x, y), self.small, MUTED)
         for heading, offset in columns:
             self._text(screen, heading, (right - offset, y), self.small, MUTED, "topright")
@@ -413,13 +488,10 @@ class App:
             self._text(screen, note, (x, y + 52 + i * 20), self.small, MUTED)
 
     def _draw_panel(self, screen):
-        mouse = pygame.mouse.get_pos()
         for text, pos in self.titles:
             self._text(screen, text, pos, self.small, MUTED)
         for b in self.buttons:
-            colour = BUTTON_ON if b.selected() else BUTTON_HOVER if b.rect.collidepoint(mouse) else BUTTON
-            pygame.draw.rect(screen, colour, b.rect, border_radius=5)
-            self._text(screen, b.label, b.rect.center, self.small, anchor="center")
+            self._draw_button(screen, b)
         self._text(screen, f"Seed {self.seed}", self.seed_rect.center, self.small, anchor="center")
 
         x = self.panel.x

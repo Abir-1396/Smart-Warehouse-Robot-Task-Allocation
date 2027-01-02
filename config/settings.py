@@ -1,5 +1,6 @@
 """Shared project settings. Grid coordinates are always (row, column)."""
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -24,3 +25,6 @@ FPS = 30
 
 # Items one robot can carry before it must return to the drop-off.
 ROBOT_CAPACITY = 3
+
+# Saved charts and experiment files go here; the folder's contents are not committed.
+RESULTS_DIR = Path(__file__).resolve().parent.parent / "results"

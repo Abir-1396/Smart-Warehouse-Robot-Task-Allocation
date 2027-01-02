@@ -30,6 +30,12 @@ Grid-based warehouse simulation (A*, Greedy, Hill Climbing, Simulated Annealing)
   schedule, Pause holds them, Restart puts them back on step 0, and Slower /
   Faster change the speed (1 to 32 steps per second). Collected tasks dim.
 
+- **Charts**: the results view has four tabs. Table lists the measurements;
+  Comparison shows total distance, makespan and planning time per algorithm;
+  Convergence shows how the cost fell for Hill Climbing and Simulated
+  Annealing; Sizes measures all three warehouse sizes with the current seed.
+  Save PNG writes the charts that have data to `results/`.
+
 The seed is also used by Simulated Annealing, so the same layout and seed
 always give the same result. Editing the layout or seed clears old results.
 Tasks no robot can reach are reported and outlined in red.
@@ -51,6 +57,13 @@ minimise distance + makespan estimated with no other robot in the way; Hill
 Climbing and Simulated Annealing start from the Greedy plan and record that
 estimate per iteration as their convergence history.
 
+## Charts
+`visualization/charts.py` draws every chart with Matplotlib from the measured
+`Evaluation` objects; no value is typed in. Each algorithm keeps the same
+colour in every chart, and the colours were checked for colour-blind safety.
+Planning time across sizes uses a log scale because it grows from under a
+millisecond to most of a second. Saved PNG files are not committed to Git.
+
 ## Simulation rules
 `core/simulator.py` moves all robots at once, one step at a time.
 
@@ -66,6 +79,6 @@ estimate per iteration as their convergence history.
   the run is flagged as not completed and its figures are the plan's estimate.
 
 ## Status
-Phase 9 of 12 (simulation and animation) done.
+Phase 10 of 12 (charts) done.
 
 Rules: capacity 3 items per robot; objective = total distance + makespan.
