@@ -2,16 +2,16 @@
 import pygame
 
 from config import settings
+from visualization.ui import App
 
 
 def main(max_frames=None):
-    """Open the window until it is closed (or max_frames is reached, for tests)."""
+    """Run the app until the window is closed (or max_frames is reached, for tests)."""
     pygame.init()
     screen = pygame.display.set_mode(settings.WINDOW_SIZE)
     pygame.display.set_caption(settings.WINDOW_TITLE)
     clock = pygame.time.Clock()
-    font = pygame.font.Font(None, 36)
-    text = font.render(settings.WINDOW_TITLE, True, (235, 235, 235))
+    app = App()
 
     frames = 0
     running = True
@@ -19,9 +19,11 @@ def main(max_frames=None):
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
-        screen.fill((30, 34, 42))
-        screen.blit(text, text.get_rect(center=screen.get_rect().center))
+            else:
+                app.handle_event(event)
+        app.draw(screen)
         pygame.display.flip()
+        app.update()  # after the flip, so "Running..." is visible while an algorithm works
         clock.tick(settings.FPS)
         frames += 1
 
