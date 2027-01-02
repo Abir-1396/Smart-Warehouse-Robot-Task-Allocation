@@ -14,6 +14,7 @@ def main(max_frames=None):
     app = App()
 
     frames = 0
+    seconds = 0.0  # length of the previous frame, which drives the animation clock
     running = True
     while running and (max_frames is None or frames < max_frames):
         for event in pygame.event.get():
@@ -23,8 +24,8 @@ def main(max_frames=None):
                 app.handle_event(event)
         app.draw(screen)
         pygame.display.flip()
-        app.update()  # after the flip, so "Running..." is visible while an algorithm works
-        clock.tick(settings.FPS)
+        app.update(seconds)  # after the flip, so "Running..." is visible while an algorithm works
+        seconds = clock.tick(settings.FPS) / 1000
         frames += 1
 
     pygame.quit()

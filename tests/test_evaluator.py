@@ -49,11 +49,15 @@ def test_unknown_algorithm_or_setting_rejected(call):
 
 
 @pytest.mark.parametrize("name", ["small", "medium", "large"])
-def test_metrics_come_from_the_paths(name):
+def test_metrics_come_from_the_simulation(name):
     w = generate(name, 3)
     for e in compare(w):
-        lengths = [len(path) - 1 for path in e.result.paths.values()]
-        assert (e.total_distance, e.makespan) == (sum(lengths), max(lengths))
+        timeline = e.simulation.timeline.values()
+        moves = sum(a != b for path in timeline for a, b in zip(path, path[1:]))
+        assert e.simulation.completed
+        assert e.total_distance == moves >= e.result.total_distance
+        assert {len(path) - 1 for path in timeline} == {e.makespan}
+        assert e.makespan >= e.result.makespan      # waiting can only add time
         assert e.cost == e.total_distance + e.makespan
         assert e.assigned + len(e.unreachable) == len(w.tasks)
         assert e.planning_ms > 0
@@ -96,9 +100,9 @@ def test_every_algorithm_gets_the_same_scenario():
 def test_convergence_histories_are_kept():
     greedy, hill, annealing = compare(generate("medium"))
     assert greedy.history == []
-    for e in (hill, annealing):
-        assert e.history[0] == greedy.cost
-        assert e.history[-1] == e.cost <= greedy.cost
+    for e in (hill, annealing):   # histories track the planning estimate the allocators minimise
+        assert e.history[0] == greedy.result.cost
+        assert e.history[-1] == e.result.cost <= greedy.result.cost
         assert all(b <= a for a, b in zip(e.history, e.history[1:]))
 
 
@@ -106,6 +110,15 @@ def test_same_seed_same_metrics():
     w = generate("medium")
     a, b = (evaluate("Simulated Annealing", w, seed=3) for _ in range(2))
     assert (a.result, a.settings) == (b.result, b.settings)
+
+
+def test_plan_with_no_safe_schedule_is_flagged_not_invented():
+    # R1 T1 R2 . D: Robot 1 gets the task and idle Robot 2 is parked on its only way out.
+    w = Warehouse(1, 5, [], [Robot(1, (0, 0)), Robot(2, (0, 2))], [Task(1, (0, 1))], (0, 4))
+    e = evaluate("Greedy", w)
+    assert e.result.sequences == {1: [1], 2: []}
+    assert not e.simulation.completed
+    assert (e.total_distance, e.makespan) == (e.result.total_distance, e.result.makespan) == (4, 4)
 
 
 def test_valid_plan_accepted():
