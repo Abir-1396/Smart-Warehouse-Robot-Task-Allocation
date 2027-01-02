@@ -5,6 +5,9 @@ core/evaluator.py; nothing shown here is computed by the UI itself.
 
 Left click places the selected object (clicking the same object again removes
 it); right click erases. Shelves and erasing can be dragged.
+
+After a run the robots can be played back step by step. Their positions come
+from core/simulator.py through visualization/animation.py.
 """
 from dataclasses import dataclass
 from typing import Callable
@@ -14,6 +17,7 @@ import pygame
 from config.settings import DEFAULT_SEED, SCENARIOS, WINDOW_SIZE
 from core.allocator import ALGORITHMS
 from core.evaluator import evaluate
+from visualization.animation import DEFAULT_SPEED, Animation, next_speed
 from warehouse.entities import Robot, Task
 from warehouse.generator import generate
 from warehouse.grid import Warehouse
@@ -25,6 +29,7 @@ BACKGROUND = (30, 34, 42)
 CELL = (44, 49, 60)
 SHELF = (112, 120, 138)
 TASK = (240, 180, 60)
+TASK_DONE = (104, 88, 58)
 DROPOFF = (70, 190, 120)
 TEXT = (235, 235, 235)
 MUTED = (150, 158, 172)
@@ -76,6 +81,8 @@ class App:
         self.show_results = False
         self.message, self.alert = "", False
         self.pending = None         # algorithm names to run on the next update()
+        self.speed = DEFAULT_SPEED  # playback speed, kept between runs
+        self.animation = None       # playback of the selected algorithm's simulation
         self._drag = None           # "add-shelf", "remove-shelf" or "erase" while a button is held
         self._build_buttons()
         self.generate()
@@ -105,7 +112,7 @@ class App:
 
     def _changed(self):
         """Old results describe another layout or seed, so drop them."""
-        self.results, self.show_results, self.pending = {}, False, None
+        self.results, self.show_results, self.pending, self.animation = {}, False, None, None
 
     def set_scenario(self, scenario: str):
         self.scenario = scenario
@@ -166,7 +173,16 @@ class App:
             self.pending = list(names)
             self.say(f"Running {', '.join(names)}...")
 
-    def update(self):
+    def select_algorithm(self, name: str):
+        """Choose an algorithm; if it already ran, its routes and playback are shown."""
+        self.algorithm = name
+        shown = self.results.get(name)
+        self.animation = Animation(shown.simulation, self.speed) if shown else None
+
+    def update(self, seconds: float = 0.0):
+        """Run anything queued, then move the playback clock on by `seconds`."""
+        if self.animation:
+            self.animation.update(seconds)
         if not self.pending:
             return
         names, self.pending = self.pending, None
@@ -179,9 +195,29 @@ class App:
                    f"Compared {len(names)} algorithms. Lowest cost: {best.algorithm} ({best.cost}).")
         if best.unreachable:
             message += f" {len(best.unreachable)} task(s) cannot be reached."
-        self.say(message, alert=bool(best.unreachable))
+        unsafe = [self.results[n].algorithm for n in names if not self.results[n].simulation.completed]
+        if unsafe:
+            message += (f" No collision-free schedule for {', '.join(unsafe)}:"
+                        " its figures are the plan's estimate.")
+        self.say(message, alert=bool(best.unreachable or unsafe))
         if len(names) > 1:
             self.show_results = True
+        self.select_algorithm(self.algorithm)
+
+    def playback(self, action: str):
+        """Play, Pause or Restart the animation of the selected algorithm's run."""
+        if not self.animation:
+            self.say("Run an algorithm first, then play its plan.", alert=True)
+        elif not self.animation.simulation.completed:
+            self.say("This plan has no collision-free schedule to play.", alert=True)
+        else:
+            {"Play": self.animation.play, "Pause": self.animation.pause,
+             "Restart": self.animation.reset}[action]()
+
+    def change_speed(self, step: int):
+        self.speed = next_speed(self.speed, step)
+        if self.animation:
+            self.animation.speed = self.speed
 
     def reset(self):
         self._changed()
@@ -229,11 +265,16 @@ class App:
               for tool in TOOLS])
         title("Algorithm")
         for name in ALGORITHMS:
-            row((name, lambda n=name: setattr(self, "algorithm", n), lambda n=name: self.algorithm == n))
+            row((name, lambda n=name: self.select_algorithm(n), lambda n=name: self.algorithm == n))
         title("Actions")
         row(("Run", lambda: self.request([self.algorithm])), ("Compare", lambda: self.request(ALGORITHMS)),
             ("Reset", self.reset), ("Results", self.toggle_results, lambda: self.show_results))
-        self.summary_top = y + 10
+        title("Animation")
+        row(("Play", lambda: self.playback("Play"), lambda: bool(self.animation and self.animation.playing)),
+            ("Pause", lambda: self.playback("Pause")), ("Restart", lambda: self.playback("Restart")),
+            ("Slower", lambda: self.change_speed(-1)), ("Faster", lambda: self.change_speed(1)))
+        self.playback_top = y
+        self.summary_top = y + 30
 
     def button(self, label: str) -> Button:
         return next(b for b in self.buttons if b.label == label)
@@ -323,15 +364,19 @@ class App:
             rect = self.cell_rect(self.dropoff).inflate(-2, -2)
             pygame.draw.rect(screen, DROPOFF, rect, border_radius=2)
             self._text(screen, "D", rect.center, font, DARK, "center")
+        collected = self.animation.collected() if self.animation else set()
         for task_id, cell in enumerate(self.tasks, 1):
             rect = self.cell_rect(cell).inflate(-size // 4, -size // 4)
-            pygame.draw.rect(screen, TASK, rect, border_radius=3)
+            pygame.draw.rect(screen, TASK_DONE if task_id in collected else TASK, rect, border_radius=3)
             if task_id in ring:
                 pygame.draw.rect(screen, ring[task_id], self.cell_rect(cell).inflate(-2, -2),
                                  max(2, size // 12), border_radius=3)
             self._text(screen, task_id, rect.center, font, DARK, "center")
+        placed = self.animation.positions() if self.animation else {}
+        origin = self.cell_rect((0, 0))
         for robot_id, cell in enumerate(self.robots, 1):
-            centre = self.cell_rect(cell).center
+            row, col = placed.get(robot_id, cell)   # fractional while moving between two cells
+            centre = (origin.x + (col + 0.5) * size, origin.y + (row + 0.5) * size)
             pygame.draw.circle(screen, DARK, centre, size // 2 - 1)
             pygame.draw.circle(screen, ROBOT_COLOURS[(robot_id - 1) % len(ROBOT_COLOURS)], centre, size // 2 - 3)
             self._text(screen, robot_id, centre, font, DARK, "center")
@@ -377,11 +422,18 @@ class App:
             self._text(screen, b.label, b.rect.center, self.small, anchor="center")
         self._text(screen, f"Seed {self.seed}", self.seed_rect.center, self.small, anchor="center")
 
-        x, y = self.panel.x, self.summary_top
+        x = self.panel.x
+        if self.animation:
+            self._text(screen, f"Step {self.animation.step} of {self.animation.last}",
+                       (x, self.playback_top), self.small)
+        self._text(screen, f"{self.speed} steps per second", (self.panel.right, self.playback_top),
+                   self.small, MUTED, "topright")
+        y = self.summary_top
         e = self.results.get(self.algorithm)
         if e:
             self._text(screen, e.algorithm, (x, y))
             rows = (("Total distance", e.total_distance), ("Makespan", e.makespan), ("Cost", e.cost),
+                    ("Steps spent waiting", e.simulation.waits),
                     ("Planning time", f"{e.planning_ms:.1f} ms"),
                     ("Tasks assigned", f"{e.assigned} of {len(self.tasks)}"))
             for i, (label, value) in enumerate(rows):
